@@ -1,75 +1,98 @@
 # Google Places Search Field
 
-A customizable, map-agnostic Flutter widget for searching locations using Google Places Autocomplete.
+A Flutter search field for Google Places Autocomplete. The user types, picks a suggestion, and your app gets its latitude and longitude.
 
-**Version 2.0.0 is a complete rewrite** that drops all heavy native SDKs in favor of a 100% pure Dart implementation. It includes built-in **Session Tokens** to drastically reduce your Google Cloud billing, and it now supports every single Flutter platform (including Web and Desktop) out of the box.
+![Screenshot](assets/screenshot-1.png)
 
 ## Features
 
-- **Cost-Optimized (Session Tokens):** Automatically manages UUID v4 session tokens to group autocomplete keystrokes into a single billing event, cutting Google API costs by up to 90%.
-- **Map-Agnostic:** Returns a custom `PlaceLatLng` object, meaning you can use it seamlessly with `google_maps_flutter`, `flutter_map` (latlong2), or any other map renderer.
-- **100% Pure Dart:** Zero native dependencies or platform channels. No more build errors or sandbox restrictions.
-- **Fully Testable:** Supports Dependency Injection via an optional `http.Client` parameter, allowing you to easily write automated widget/integration tests using mock network responses.
-- **Highly Customizable:** Easily override the input decoration, text styles, and hint text to match your app's theme.
+- **Session tokens built in.** Keystrokes and the final pick are grouped into one Google billing session.
+- **Pure Dart.** No native SDKs or platform channels. It talks to Google over HTTP.
+- **Simple result.** Returns a `PlaceLatLng` with `latitude` and `longitude`.
+- **Customizable.** Pass your own input decoration, text style and hint text.
+- **Testable.** Pass a mock `http.Client` to test without calling Google.
 
-## Platform Support
+## Which version do I need?
 
-Because this package relies purely on Dart HTTP calls, it works flawlessly everywhere.
+| Your app imports                                               | Use      |
+| -------------------------------------------------------------- | -------- |
+| `package:material_ui/material_ui.dart` (Flutter 3.47 or newer) | `^3.0.0` |
+| `package:flutter/material.dart`                                | `^2.0.0` |
 
-| Platform | Supported |
-| -------- | --------- |
-| Android  | ✅ Yes    |
-| iOS      | ✅ Yes    |
-| Web      | ✅ Yes    |
-| macOS    | ✅ Yes    |
-| Windows  | ✅ Yes    |
-| Linux    | ✅ Yes    |
+Version 3 moved to the standalone `material_ui` package. If your app has migrated and you stay on 2.x, you will see a "No Material widget found" error. To migrate your app, run `dart fix --apply --code=migrate_design_widgets`.
 
-## Getting Started
+## Setup
 
-### Prerequisites
-
-1. Enable the **Places API** in your Google Cloud Console.
-2. Generate an API key.
-
-### Installation
-
-Add the package to your `pubspec.yaml`:
+1. Enable the **Places API** in the Google Cloud Console.
+2. Create an API key.
+3. Add the package:
 
 ```yaml
 dependencies:
-  google_places_search_field: ^2.0.0
+  google_places_search_field: ^3.0.0
 ```
-
-- Note: You no longer need to install flutter_google_places_sdk or google_maps_flutter to use this package!
 
 ## Usage
 
 ```dart
-import 'package:flutter/material.dart';
 import 'package:google_places_search_field/google_places_search_field.dart';
 import 'package:google_places_search_field/models/place_latlng.dart';
-
-// ... inside your widget
+import 'package:material_ui/material_ui.dart';
 
 GooglePlacesSearchField(
   apiKey: 'YOUR_GOOGLE_API_KEY',
-  hintText: 'Search for a beach, cafe, or city...',
+  hintText: 'Search for a city or area',
   onLatLngSelected: (PlaceLatLng coords) {
-    print('Selected location: ${coords.latitude},${coords.longitude}');
+    print('Selected: ${coords.latitude}, ${coords.longitude}');
 
-    // If using google_maps_flutter:
-    // final mapPoint = maps.LatLng(coords.latitude, coords.longitude);
-
-    // If using flutter_map:
-    // final openPoint = latlong2.LatLng(coords.latitude, coords.longitude);
+    // With google_maps_flutter:
+    // final point = LatLng(coords.latitude, coords.longitude);
   },
 );
 ```
 
-## Testing
+Suggestions are limited to regions (cities, districts and similar areas).
 
-To write automated tests for screens implementing this widget without hitting the real Google API, inject a mock HTTP client:
+### Options
+
+| Parameter          | What it does                                          |
+| ------------------ | ----------------------------------------------------- |
+| `apiKey`           | Your Google API key. Required.                        |
+| `onLatLngSelected` | Called with the picked place's coordinates. Required. |
+| `hintText`         | Placeholder text. Defaults to `Search location`.      |
+| `inputDecoration`  | Replaces the default field decoration.                |
+| `textStyle`        | Style of the typed text.                              |
+| `httpClient`       | Custom or mock HTTP client.                           |
+| `requestHeaders`   | Extra headers sent with every request. See below.     |
+
+## API keys
+
+The key is sent from the app, so restrict it in the Google Cloud Console.
+
+- **Simplest:** restrict the key to the Places API only, and set a daily quota.
+- **Keys restricted to an Android or iOS app:** Google rejects these over plain HTTP unless the request identifies the app. Pass the identity headers with `requestHeaders`:
+
+```dart
+GooglePlacesSearchField(
+  apiKey: 'YOUR_APP_RESTRICTED_KEY',
+  requestHeaders: {
+    // Android
+    'X-Android-Package': 'com.example.app',
+    'X-Android-Cert': 'YOUR_SHA1_FINGERPRINT',
+    // iOS
+    // 'X-Ios-Bundle-Identifier': 'com.example.app',
+  },
+  onLatLngSelected: (coords) {},
+)
+```
+
+If search shows "No results found" for everything, check the debug console. A rejected key is logged as `REQUEST_DENIED`.
+
+## Displaying results on a map
+
+Google's terms restrict showing Places results on a non-Google map. Check the [Google Maps Platform terms](https://cloud.google.com/maps-platform/terms) before pairing this widget with another map provider.
+
+## Testing
 
 ```dart
 import 'package:http/testing.dart';
@@ -80,15 +103,11 @@ final mockClient = MockClient((request) async {
 
 GooglePlacesSearchField(
   apiKey: 'TEST_KEY',
-  httpClient: mockClient, // <--- Bypasses real network calls
+  httpClient: mockClient,
   onLatLngSelected: (coords) {},
 )
 ```
 
-## Preview
-
-![Screenshot](assets/screenshot-1.png)
-
 ## Contributing
 
-Contributions are welcome! Feel free to open issues or submit pull requests on the [Github Repository](https://github.com/iampranavk/google-places-search-field)
+Issues and pull requests are welcome on the [GitHub repository](https://github.com/iampranavk/google-places-search-field).

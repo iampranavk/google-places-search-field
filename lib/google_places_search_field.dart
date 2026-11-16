@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
-import 'package:flutter/material.dart';
 import 'package:google_places_search_field/models/place_latlng.dart';
 import 'package:http/http.dart' as http;
+import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
 /// Lightweight model to replace the heavy SDK prediction object
@@ -61,6 +61,18 @@ class GooglePlacesSearchField extends StatefulWidget {
   /// supply custom proxy client configurations.
   final http.Client? httpClient;
 
+  /// Optional extra HTTP headers sent with every Places request.
+  ///
+  /// Needed when [apiKey] is restricted to an Android or iOS app in the
+  /// Google Cloud Console. Google only accepts such a key over HTTP when the
+  /// request identifies the app:
+  ///
+  /// * Android: `X-Android-Package` and `X-Android-Cert` (SHA-1 fingerprint)
+  /// * iOS: `X-Ios-Bundle-Identifier`
+  ///
+  /// Leave null for keys restricted by API only.
+  final Map<String, String>? requestHeaders;
+
   const GooglePlacesSearchField({
     super.key,
     required this.apiKey,
@@ -69,6 +81,7 @@ class GooglePlacesSearchField extends StatefulWidget {
     this.inputDecoration,
     this.textStyle,
     this.httpClient,
+    this.requestHeaders,
   });
 
   @override
@@ -103,6 +116,12 @@ class _GooglePlacesSearchFieldState extends State<GooglePlacesSearchField> {
     });
   }
 
+  Future<http.Response> _get(Uri url) {
+    final headers = widget.requestHeaders;
+    return widget.httpClient?.get(url, headers: headers) ??
+        http.get(url, headers: headers);
+  }
+
   /// Initializes a new session token if one doesn't exist.
   void _generateSessionToken() {
     _sessionToken ??= _uuid.v4();
@@ -116,23 +135,28 @@ class _GooglePlacesSearchFieldState extends State<GooglePlacesSearchField> {
     final placeId = prediction.placeId;
 
     // Pass the SAME session token to the Details API to close the billing cycle
-    final url = Uri.parse(
-      'https://maps.googleapis.com/maps/api/place/details/json?'
-      'place_id=$placeId&fields=geometry&key=${widget.apiKey}&sessiontoken=$_sessionToken',
-    );
+    final url =
+        Uri.https('maps.googleapis.com', '/maps/api/place/details/json', {
+          'place_id': placeId,
+          'fields': 'geometry',
+          'key': widget.apiKey,
+          if (_sessionToken != null) 'sessiontoken': _sessionToken!,
+        });
 
     try {
-      final response = await (widget.httpClient?.get(url) ?? http.get(url));
+      final response = await _get(url);
       if (response.statusCode == 200) {
         final data = json.decode(response.body);
-        debugPrint('Place details response: $data');
         if (data['status'] == 'OK') {
           final location = data['result']['geometry']['location'];
           final double lat = (location['lat'] as num).toDouble();
           final double lng = (location['lng'] as num).toDouble();
 
-          debugPrint('Selected location: $lat, $lng');
+          // The field may have been removed while the request was running.
+          if (!mounted) return;
           widget.onLatLngSelected(PlaceLatLng(latitude: lat, longitude: lng));
+        } else {
+          debugPrint('Place details failed: ${data['status']}');
         }
       }
     } catch (e) {
@@ -159,6 +183,8 @@ class _GooglePlacesSearchFieldState extends State<GooglePlacesSearchField> {
     if (_debounce?.isActive ?? false) _debounce?.cancel();
 
     _debounce = Timer(const Duration(milliseconds: 400), () async {
+      if (!mounted) return;
+
       if (value.isEmpty) {
         setState(() {
           _suggestions = [];
@@ -172,34 +198,46 @@ class _GooglePlacesSearchFieldState extends State<GooglePlacesSearchField> {
       _generateSessionToken();
 
       // Autocomplete REST API call passing the session token
-      final url = Uri.parse(
-        'https://maps.googleapis.com/maps/api/place/autocomplete/json?'
-        'input=${Uri.encodeComponent(value)}&types=(regions)&key=${widget.apiKey}&sessiontoken=$_sessionToken',
+      final url = Uri.https(
+        'maps.googleapis.com',
+        '/maps/api/place/autocomplete/json',
+        {
+          'input': value,
+          'types': '(regions)',
+          'key': widget.apiKey,
+          if (_sessionToken != null) 'sessiontoken': _sessionToken!,
+        },
       );
 
       try {
-        final response = await (widget.httpClient?.get(url) ?? http.get(url));
+        final response = await _get(url);
+        var results = <PlacePrediction>[];
         if (response.statusCode == 200) {
           final data = json.decode(response.body);
           if (data['status'] == 'OK') {
-            final predictions = data['predictions'] as List;
-            setState(() {
-              _suggestions = predictions
-                  .map((p) => PlacePrediction.fromJson(p))
-                  .toList();
-            });
-          } else {
-            setState(() => _suggestions = []);
+            results = (data['predictions'] as List)
+                .map((p) => PlacePrediction.fromJson(p))
+                .toList();
+          } else if (data['status'] != 'ZERO_RESULTS') {
+            // e.g. REQUEST_DENIED when the key's restrictions reject the call
+            debugPrint(
+              'Places autocomplete failed: ${data['status']} '
+              '${data['error_message'] ?? ''}',
+            );
           }
         }
+        _suggestions = results;
       } catch (e) {
         debugPrint('Error fetching predictions: $e');
-        setState(() => _suggestions = []);
+        _suggestions = [];
       } finally {
-        setState(() {
-          _isLoading = false;
-          _overlayEntry?.markNeedsBuild();
-        });
+        // The field may have been disposed while the request was running.
+        if (mounted) {
+          setState(() {
+            _isLoading = false;
+            _overlayEntry?.markNeedsBuild();
+          });
+        }
       }
     });
   }

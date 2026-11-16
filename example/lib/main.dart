@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:google_places_search_field/google_places_search_field.dart';
 import 'package:google_places_search_field/models/place_latlng.dart';
 

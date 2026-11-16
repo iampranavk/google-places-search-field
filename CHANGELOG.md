@@ -1,3 +1,26 @@
+## 3.0.0
+
+**Breaking:** the widget now uses the standalone `material_ui` package
+instead of `package:flutter/material.dart`.
+
+- Requires Flutter 3.47 or newer.
+- `inputDecoration` now takes an `InputDecoration` from
+  `package:material_ui/material_ui.dart`. Apps that still import
+  `package:flutter/material.dart` should stay on 2.x until they migrate
+  (`dart fix --apply --code=migrate_design_widgets`).
+- Fixes "No Material widget found" when used in an app that has migrated
+  to `material_ui`.
+
+Other changes:
+
+- Added `requestHeaders` for API keys restricted to an Android or iOS app.
+- Fixed a `setState() called after dispose()` error when the field is
+  removed while a search is in flight.
+- Request URLs are now fully encoded.
+- A failed request now logs Google's status (for example `REQUEST_DENIED`)
+  instead of only showing "No results found".
+- Removed the debug print of the full place details response.
+
 ## 2.0.0
 
 - **BREAKING CHANGE:** Removed the `google_maps_flutter` dependency to make the package map-agnostic. The `onLatLngSelected` callback now returns a custom `PlaceLatLng` object instead of a `maps.LatLng` object.
