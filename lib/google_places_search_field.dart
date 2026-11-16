@@ -5,6 +5,21 @@ import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
+/// Which Google Places web service the field talks to.
+enum PlacesApiVersion {
+  /// The original Places API (`maps.googleapis.com/maps/api/place/...`).
+  ///
+  /// Google no longer lets new Cloud projects enable it. Use this only if
+  /// your project already has "Places API" (legacy) enabled.
+  legacy,
+
+  /// Places API (New) (`places.googleapis.com/v1/...`).
+  ///
+  /// Required for new Google Cloud projects. Enable "Places API (New)" in
+  /// the Cloud Console.
+  v1,
+}
+
 /// Lightweight model to replace the heavy SDK prediction object
 class PlacePrediction {
   final String placeId;
@@ -23,6 +38,17 @@ class PlacePrediction {
       placeId: json['place_id'],
       primaryText: structuredFormatting['main_text'] ?? '',
       secondaryText: structuredFormatting['secondary_text'] ?? '',
+    );
+  }
+
+  /// Parses a `placePrediction` object from Places API (New).
+  factory PlacePrediction.fromV1Json(Map<String, dynamic> json) {
+    final structured = json['structuredFormat'] as Map<String, dynamic>?;
+    return PlacePrediction(
+      placeId: json['placeId'] as String,
+      primaryText:
+          structured?['mainText']?['text'] ?? json['text']?['text'] ?? '',
+      secondaryText: structured?['secondaryText']?['text'] ?? '',
     );
   }
 }
@@ -73,6 +99,20 @@ class GooglePlacesSearchField extends StatefulWidget {
   /// Leave null for keys restricted by API only.
   final Map<String, String>? requestHeaders;
 
+  /// Which Places web service to call. Defaults to
+  /// [PlacesApiVersion.legacy] so existing apps keep working.
+  ///
+  /// New Google Cloud projects cannot enable the legacy API and must use
+  /// [PlacesApiVersion.v1]. A `REQUEST_DENIED` "You're calling a legacy API"
+  /// error in the debug console means you need to switch.
+  final PlacesApiVersion apiVersion;
+
+  /// Limits suggestions to these place types, for example `['locality']`.
+  ///
+  /// Only used with [PlacesApiVersion.v1], where the default (null) returns
+  /// every kind of place. The legacy API always searches regions only.
+  final List<String>? includedPrimaryTypes;
+
   const GooglePlacesSearchField({
     super.key,
     required this.apiKey,
@@ -82,6 +122,8 @@ class GooglePlacesSearchField extends StatefulWidget {
     this.textStyle,
     this.httpClient,
     this.requestHeaders,
+    this.apiVersion = PlacesApiVersion.legacy,
+    this.includedPrimaryTypes,
   });
 
   @override
@@ -116,10 +158,134 @@ class _GooglePlacesSearchFieldState extends State<GooglePlacesSearchField> {
     });
   }
 
-  Future<http.Response> _get(Uri url) {
-    final headers = widget.requestHeaders;
-    return widget.httpClient?.get(url, headers: headers) ??
-        http.get(url, headers: headers);
+  bool get _isV1 => widget.apiVersion == PlacesApiVersion.v1;
+
+  Future<http.Response> _get(Uri url, {Map<String, String>? headers}) {
+    final all = {...?headers, ...?widget.requestHeaders};
+    return widget.httpClient?.get(url, headers: all) ??
+        http.get(url, headers: all);
+  }
+
+  Future<http.Response> _post(
+    Uri url, {
+    required Map<String, String> headers,
+    required String body,
+  }) {
+    final all = {...headers, ...?widget.requestHeaders};
+    return widget.httpClient?.post(url, headers: all, body: body) ??
+        http.post(url, headers: all, body: body);
+  }
+
+  /// Reads Google's error text from a Places API (New) error response.
+  String _v1Error(http.Response response) {
+    try {
+      final error = json.decode(response.body)['error'];
+      return '${error['status']} ${error['message']}';
+    } catch (_) {
+      return 'HTTP ${response.statusCode}';
+    }
+  }
+
+  /// Fetches autocomplete suggestions for [input].
+  Future<List<PlacePrediction>> _fetchPredictions(String input) async {
+    if (_isV1) {
+      final response = await _post(
+        Uri.https('places.googleapis.com', '/v1/places:autocomplete'),
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Goog-Api-Key': widget.apiKey,
+        },
+        body: json.encode({
+          'input': input,
+          if (_sessionToken != null) 'sessionToken': _sessionToken,
+          if (widget.includedPrimaryTypes != null)
+            'includedPrimaryTypes': widget.includedPrimaryTypes,
+        }),
+      );
+      if (response.statusCode != 200) {
+        debugPrint('Places autocomplete failed: ${_v1Error(response)}');
+        return [];
+      }
+      final suggestions =
+          json.decode(response.body)['suggestions'] as List? ?? [];
+      return [
+        for (final s in suggestions)
+          if (s['placePrediction'] != null)
+            PlacePrediction.fromV1Json(
+              s['placePrediction'] as Map<String, dynamic>,
+            ),
+      ];
+    }
+
+    final url =
+        Uri.https('maps.googleapis.com', '/maps/api/place/autocomplete/json', {
+          'input': input,
+          'types': '(regions)',
+          'key': widget.apiKey,
+          if (_sessionToken != null) 'sessiontoken': _sessionToken!,
+        });
+    final response = await _get(url);
+    if (response.statusCode != 200) return [];
+
+    final data = json.decode(response.body);
+    if (data['status'] == 'OK') {
+      return (data['predictions'] as List)
+          .map((p) => PlacePrediction.fromJson(p))
+          .toList();
+    }
+    if (data['status'] != 'ZERO_RESULTS') {
+      // e.g. REQUEST_DENIED when the key's restrictions reject the call
+      debugPrint(
+        'Places autocomplete failed: ${data['status']} '
+        '${data['error_message'] ?? ''}',
+      );
+    }
+    return [];
+  }
+
+  /// Fetches the coordinates of [placeId]. Returns null on failure.
+  Future<PlaceLatLng?> _fetchLatLng(String placeId) async {
+    if (_isV1) {
+      final response = await _get(
+        Uri.https('places.googleapis.com', '/v1/places/$placeId', {
+          if (_sessionToken != null) 'sessionToken': _sessionToken!,
+        }),
+        headers: {
+          'X-Goog-Api-Key': widget.apiKey,
+          'X-Goog-FieldMask': 'location',
+        },
+      );
+      if (response.statusCode != 200) {
+        debugPrint('Place details failed: ${_v1Error(response)}');
+        return null;
+      }
+      final location = json.decode(response.body)['location'];
+      return PlaceLatLng(
+        latitude: (location['latitude'] as num).toDouble(),
+        longitude: (location['longitude'] as num).toDouble(),
+      );
+    }
+
+    final url =
+        Uri.https('maps.googleapis.com', '/maps/api/place/details/json', {
+          'place_id': placeId,
+          'fields': 'geometry',
+          'key': widget.apiKey,
+          if (_sessionToken != null) 'sessiontoken': _sessionToken!,
+        });
+    final response = await _get(url);
+    if (response.statusCode != 200) return null;
+
+    final data = json.decode(response.body);
+    if (data['status'] != 'OK') {
+      debugPrint('Place details failed: ${data['status']}');
+      return null;
+    }
+    final location = data['result']['geometry']['location'];
+    return PlaceLatLng(
+      latitude: (location['lat'] as num).toDouble(),
+      longitude: (location['lng'] as num).toDouble(),
+    );
   }
 
   /// Initializes a new session token if one doesn't exist.
@@ -132,33 +298,12 @@ class _GooglePlacesSearchFieldState extends State<GooglePlacesSearchField> {
     _removeOverlay();
     FocusScope.of(context).unfocus();
 
-    final placeId = prediction.placeId;
-
-    // Pass the SAME session token to the Details API to close the billing cycle
-    final url =
-        Uri.https('maps.googleapis.com', '/maps/api/place/details/json', {
-          'place_id': placeId,
-          'fields': 'geometry',
-          'key': widget.apiKey,
-          if (_sessionToken != null) 'sessiontoken': _sessionToken!,
-        });
-
+    // The SAME session token goes to the details request, which closes the
+    // billing session.
     try {
-      final response = await _get(url);
-      if (response.statusCode == 200) {
-        final data = json.decode(response.body);
-        if (data['status'] == 'OK') {
-          final location = data['result']['geometry']['location'];
-          final double lat = (location['lat'] as num).toDouble();
-          final double lng = (location['lng'] as num).toDouble();
-
-          // The field may have been removed while the request was running.
-          if (!mounted) return;
-          widget.onLatLngSelected(PlaceLatLng(latitude: lat, longitude: lng));
-        } else {
-          debugPrint('Place details failed: ${data['status']}');
-        }
-      }
+      final coords = await _fetchLatLng(prediction.placeId);
+      // The field may have been removed while the request was running.
+      if (coords != null && mounted) widget.onLatLngSelected(coords);
     } catch (e) {
       debugPrint('Error fetching place details: $e');
     } finally {
@@ -197,36 +342,8 @@ class _GooglePlacesSearchFieldState extends State<GooglePlacesSearchField> {
       setState(() => _isLoading = true);
       _generateSessionToken();
 
-      // Autocomplete REST API call passing the session token
-      final url = Uri.https(
-        'maps.googleapis.com',
-        '/maps/api/place/autocomplete/json',
-        {
-          'input': value,
-          'types': '(regions)',
-          'key': widget.apiKey,
-          if (_sessionToken != null) 'sessiontoken': _sessionToken!,
-        },
-      );
-
       try {
-        final response = await _get(url);
-        var results = <PlacePrediction>[];
-        if (response.statusCode == 200) {
-          final data = json.decode(response.body);
-          if (data['status'] == 'OK') {
-            results = (data['predictions'] as List)
-                .map((p) => PlacePrediction.fromJson(p))
-                .toList();
-          } else if (data['status'] != 'ZERO_RESULTS') {
-            // e.g. REQUEST_DENIED when the key's restrictions reject the call
-            debugPrint(
-              'Places autocomplete failed: ${data['status']} '
-              '${data['error_message'] ?? ''}',
-            );
-          }
-        }
-        _suggestions = results;
+        _suggestions = await _fetchPredictions(value);
       } catch (e) {
         debugPrint('Error fetching predictions: $e');
         _suggestions = [];

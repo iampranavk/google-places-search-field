@@ -1,3 +1,12 @@
+## 3.1.0
+
+- Added support for **Places API (New)**. Pass
+  `apiVersion: PlacesApiVersion.v1` to use it. New Google Cloud projects
+  cannot enable the legacy Places API and must use this.
+- Added `includedPrimaryTypes` to filter suggestions by place type
+  (Places API (New) only).
+- The default is still the legacy API, so existing apps are unaffected.
+
 ## 3.0.0
 
 **Breaking:** the widget now uses the standalone `material_ui` package
