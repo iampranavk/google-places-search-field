@@ -10,6 +10,7 @@ A Flutter search field for Google Places Autocomplete. The user types, picks a s
 - **Pure Dart.** No native SDKs or platform channels. It talks to Google over HTTP.
 - **Simple result.** Returns a `PlaceLatLng` with `latitude` and `longitude`.
 - **Customizable.** Pass your own input decoration, text style and hint text.
+- **Light and dark.** Follows your app's theme brightness out of the box.
 - **Testable.** Pass a mock `http.Client` to test without calling Google.
 
 ## Which version do I need?
@@ -29,7 +30,7 @@ Version 3 moved to the standalone `material_ui` package. If your app has migrate
 
 ```yaml
 dependencies:
-  google_places_search_field: ^3.1.0
+  google_places_search_field: ^3.2.0
 ```
 
 Older projects that already have the legacy **Places API** enabled can keep using it. See [Legacy or new API](#legacy-or-new-api).
@@ -75,6 +76,8 @@ The default stays `legacy` so apps that upgrade keep working without changes.
 | `onLatLngSelected`     | Called with the picked place's coordinates. Required.                              |
 | `apiVersion`           | Which Places service to call. Defaults to `PlacesApiVersion.legacy`.               |
 | `includedPrimaryTypes` | Limits suggestions to these place types, for example `['locality']`. New API only. |
+| `includedRegionCodes`  | Limits suggestions to these countries, for example `['ae']`.                       |
+| `languageCode`         | Language of the suggestions, for example `'en'`.                                   |
 | `hintText`             | Placeholder text. Defaults to `Search location`.                                   |
 | `inputDecoration`      | Replaces the default field decoration.                                             |
 | `textStyle`            | Style of the typed text.                                                           |

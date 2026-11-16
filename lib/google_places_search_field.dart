@@ -113,6 +113,18 @@ class GooglePlacesSearchField extends StatefulWidget {
   /// every kind of place. The legacy API always searches regions only.
   final List<String>? includedPrimaryTypes;
 
+  /// Limits suggestions to these countries, as two-letter region codes,
+  /// for example `['ae']` or `['ae', 'om']`.
+  ///
+  /// Works with both API versions (the legacy API accepts up to 5).
+  /// Null means worldwide.
+  final List<String>? includedRegionCodes;
+
+  /// Language of the suggestions, for example `'en'` or `'ar'`.
+  ///
+  /// Works with both API versions. Null lets Google decide.
+  final String? languageCode;
+
   const GooglePlacesSearchField({
     super.key,
     required this.apiKey,
@@ -124,6 +136,8 @@ class GooglePlacesSearchField extends StatefulWidget {
     this.requestHeaders,
     this.apiVersion = PlacesApiVersion.legacy,
     this.includedPrimaryTypes,
+    this.includedRegionCodes,
+    this.languageCode,
   });
 
   @override
@@ -200,6 +214,9 @@ class _GooglePlacesSearchFieldState extends State<GooglePlacesSearchField> {
           if (_sessionToken != null) 'sessionToken': _sessionToken,
           if (widget.includedPrimaryTypes != null)
             'includedPrimaryTypes': widget.includedPrimaryTypes,
+          if (widget.includedRegionCodes != null)
+            'includedRegionCodes': widget.includedRegionCodes,
+          if (widget.languageCode != null) 'languageCode': widget.languageCode,
         }),
       );
       if (response.statusCode != 200) {
@@ -223,6 +240,11 @@ class _GooglePlacesSearchFieldState extends State<GooglePlacesSearchField> {
           'types': '(regions)',
           'key': widget.apiKey,
           if (_sessionToken != null) 'sessiontoken': _sessionToken!,
+          if (widget.includedRegionCodes?.isNotEmpty ?? false)
+            'components': widget.includedRegionCodes!
+                .map((code) => 'country:$code')
+                .join('|'),
+          if (widget.languageCode != null) 'language': widget.languageCode!,
         });
     final response = await _get(url);
     if (response.statusCode != 200) return [];
@@ -364,64 +386,67 @@ class _GooglePlacesSearchFieldState extends State<GooglePlacesSearchField> {
     Size size = renderBox.size;
 
     return OverlayEntry(
-      builder: (context) => Positioned(
-        width: size.width,
-        child: CompositedTransformFollower(
-          link: _layerLink,
-          showWhenUnlinked: false,
-          offset: Offset(0.0, size.height + 5),
-          child: Material(
-            color: Colors.white,
-            elevation: 4.0,
-            borderRadius: BorderRadius.circular(10),
-            child: _isLoading
-                ? const Padding(
-                    padding: EdgeInsets.all(15.0),
-                    child: Center(
-                      child: CircularProgressIndicator(color: Colors.black),
-                    ),
-                  )
-                : _suggestions.isEmpty
-                ? Padding(
-                    padding: const EdgeInsets.all(15.0),
-                    child: Text(
-                      "No results found",
-                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: const Color(0XFF8A8486),
+      builder: (context) {
+        final colors = _FieldColors.of(context);
+        return Positioned(
+          width: size.width,
+          child: CompositedTransformFollower(
+            link: _layerLink,
+            showWhenUnlinked: false,
+            offset: Offset(0.0, size.height + 5),
+            child: Material(
+              color: colors.background,
+              elevation: 4.0,
+              borderRadius: BorderRadius.circular(10),
+              child: _isLoading
+                  ? Padding(
+                      padding: const EdgeInsets.all(15.0),
+                      child: Center(
+                        child: CircularProgressIndicator(color: colors.text),
                       ),
+                    )
+                  : _suggestions.isEmpty
+                  ? Padding(
+                      padding: const EdgeInsets.all(15.0),
+                      child: Text(
+                        "No results found",
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: colors.secondaryText,
+                        ),
+                      ),
+                    )
+                  : ListView.builder(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      shrinkWrap: true,
+                      itemCount: _suggestions.length,
+                      itemBuilder: (context, index) {
+                        final prediction = _suggestions[index];
+                        return ListTile(
+                          contentPadding: const EdgeInsets.all(0),
+                          title: Text(
+                            prediction.primaryText,
+                            style: Theme.of(context).textTheme.bodyMedium
+                                ?.copyWith(
+                                  color: colors.text,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                          ),
+                          subtitle: Text(
+                            prediction.secondaryText,
+                            style: Theme.of(context).textTheme.labelSmall
+                                ?.copyWith(
+                                  color: colors.secondaryText,
+                                  fontWeight: FontWeight.w400,
+                                ),
+                          ),
+                          onTap: () => _handlePlaceSelection(prediction),
+                        );
+                      },
                     ),
-                  )
-                : ListView.builder(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    shrinkWrap: true,
-                    itemCount: _suggestions.length,
-                    itemBuilder: (context, index) {
-                      final prediction = _suggestions[index];
-                      return ListTile(
-                        contentPadding: const EdgeInsets.all(0),
-                        title: Text(
-                          prediction.primaryText,
-                          style: Theme.of(context).textTheme.bodyMedium
-                              ?.copyWith(
-                                color: Colors.black,
-                                fontWeight: FontWeight.w500,
-                              ),
-                        ),
-                        subtitle: Text(
-                          prediction.secondaryText,
-                          style: Theme.of(context).textTheme.labelSmall
-                              ?.copyWith(
-                                color: const Color(0XFF8A8486),
-                                fontWeight: FontWeight.w400,
-                              ),
-                        ),
-                        onTap: () => _handlePlaceSelection(prediction),
-                      );
-                    },
-                  ),
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 
@@ -436,6 +461,8 @@ class _GooglePlacesSearchFieldState extends State<GooglePlacesSearchField> {
 
   @override
   Widget build(BuildContext context) {
+    final colors = _FieldColors.of(context);
+
     return CompositedTransformTarget(
       link: _layerLink,
       child: TextFormField(
@@ -445,17 +472,17 @@ class _GooglePlacesSearchFieldState extends State<GooglePlacesSearchField> {
         style:
             widget.textStyle ??
             Theme.of(context).textTheme.bodyMedium?.copyWith(
-              color: Colors.black,
+              color: colors.text,
               fontWeight: FontWeight.w500,
             ),
         decoration:
             widget.inputDecoration ??
             InputDecoration(
-              fillColor: Colors.white,
+              fillColor: colors.background,
               filled: true,
               hintText: widget.hintText,
               hintStyle: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color: const Color(0XFF605F65),
+                color: colors.hint,
                 fontWeight: FontWeight.w500,
               ),
               border: OutlineInputBorder(
@@ -464,6 +491,44 @@ class _GooglePlacesSearchFieldState extends State<GooglePlacesSearchField> {
               ),
             ),
       ),
+    );
+  }
+}
+
+/// Default colors of the field and its suggestions list.
+///
+/// Light themes keep the original white field with black text. Dark themes
+/// follow the app's [ColorScheme] so the field no longer shows up as a
+/// white box.
+class _FieldColors {
+  const _FieldColors({
+    required this.background,
+    required this.text,
+    required this.secondaryText,
+    required this.hint,
+  });
+
+  final Color background;
+  final Color text;
+  final Color secondaryText;
+  final Color hint;
+
+  factory _FieldColors.of(BuildContext context) {
+    final theme = Theme.of(context);
+    if (theme.brightness == Brightness.dark) {
+      final cs = theme.colorScheme;
+      return _FieldColors(
+        background: cs.surface,
+        text: cs.onSurface,
+        secondaryText: cs.onSurfaceVariant,
+        hint: cs.onSurfaceVariant,
+      );
+    }
+    return const _FieldColors(
+      background: Colors.white,
+      text: Colors.black,
+      secondaryText: Color(0XFF8A8486),
+      hint: Color(0XFF605F65),
     );
   }
 }

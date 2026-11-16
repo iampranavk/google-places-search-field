@@ -1,3 +1,11 @@
+## 3.2.0
+
+- Dark mode: in a dark theme the field and its suggestions list now use
+  the app's `ColorScheme` (surface and onSurface) instead of a white box
+  with black text. Light themes look the same as before.
+- Added `includedRegionCodes` to limit suggestions to certain countries.
+- Added `languageCode` to choose the language of the suggestions.
+
 ## 3.1.0
 
 - Added support for **Places API (New)**. Pass
