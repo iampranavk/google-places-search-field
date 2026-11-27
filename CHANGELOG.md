@@ -1,3 +1,27 @@
+## 3.3.0
+
+### Fixed
+
+- Selecting a suggestion on web and desktop now returns the coordinates. Clicking the list no longer closes it before the tap is handled.
+- The suggestions list now scrolls when there are more results than fit on screen, and stays within the space below the field.
+- The list follows window resizes on web and desktop.
+- The hover highlight now fills the full width of each row.
+- In dark themes, the field and list now stand out from the page instead of blending into the background.
+
+### Added
+
+- `suggestionsStyle`: customise the list's background, elevation, corners, padding, row padding, max height, gap, scrollbar, text styles and hover color with `SuggestionsStyle`.
+- `suggestionBuilder`: draw each suggestion row yourself. Taps are still handled for you.
+- `loadingBuilder` and `noResultsBuilder`: replace the loading spinner and the "No results found" message.
+- Desktop support (macOS and Windows).
+
+### Changed
+
+- The list is no longer shown while the field is empty.
+- The example app now has light and dark mode and custom style and row demos.
+- Rewrote the README with a preview image, setup guide, filtering and customisation examples, and a parameters table.
+- Added `CONTRIBUTING.md`.
+
 ## 3.2.0
 
 - Dark mode: in a dark theme the field and its suggestions list now use

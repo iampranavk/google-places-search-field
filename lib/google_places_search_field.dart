@@ -53,6 +53,69 @@ class PlacePrediction {
   }
 }
 
+/// Builds one row of the suggestions list.
+///
+/// The field still handles taps on the row, so selecting it returns the
+/// coordinates as usual. The builder only draws it.
+typedef SuggestionBuilder =
+    Widget Function(BuildContext context, PlacePrediction prediction);
+
+/// Look of the suggestions list shown under the field.
+///
+/// Every value is optional. Null values use the package defaults, which
+/// follow the app's light or dark theme.
+class SuggestionsStyle {
+  const SuggestionsStyle({
+    this.backgroundColor,
+    this.elevation,
+    this.borderRadius,
+    this.padding,
+    this.itemPadding,
+    this.maxHeight,
+    this.gap,
+    this.showScrollbar,
+    this.titleStyle,
+    this.subtitleStyle,
+    this.hoverColor,
+  });
+
+  /// Background of the list. Defaults to white, or the surface color in
+  /// dark themes.
+  final Color? backgroundColor;
+
+  /// Shadow depth of the list. Defaults to 4.
+  final double? elevation;
+
+  /// Corner radius of the list. Defaults to 10.
+  final BorderRadius? borderRadius;
+
+  /// Space around the rows, inside the list. Defaults to 6 above and below.
+  final EdgeInsetsGeometry? padding;
+
+  /// Space inside each row. Defaults to 16 left and right, so the hover
+  /// highlight fills the full width while the text stays inset.
+  final EdgeInsetsGeometry? itemPadding;
+
+  /// Largest height of the list before it scrolls. Defaults to 320. The
+  /// list is also kept within the space left below the field.
+  final double? maxHeight;
+
+  /// Space between the field and the list. Defaults to 5.
+  final double? gap;
+
+  /// Whether to show a scrollbar when the list scrolls. Defaults to true.
+  final bool? showScrollbar;
+
+  /// Text style of the place name.
+  final TextStyle? titleStyle;
+
+  /// Text style of the address line under the place name.
+  final TextStyle? subtitleStyle;
+
+  /// Highlight color of a row under the mouse pointer.
+  final Color? hoverColor;
+}
+
 class GooglePlacesSearchField extends StatefulWidget {
   /// The Google Cloud Places API key.
   ///
@@ -125,6 +188,23 @@ class GooglePlacesSearchField extends StatefulWidget {
   /// Works with both API versions. Null lets Google decide.
   final String? languageCode;
 
+  /// Look of the suggestions list: colors, corners, padding, height and
+  /// text styles. See [SuggestionsStyle].
+  final SuggestionsStyle? suggestionsStyle;
+
+  /// Draws each suggestion row yourself, for example with an icon.
+  ///
+  /// Taps are still handled by the field, so [onLatLngSelected] keeps
+  /// working. Null uses the default row.
+  final SuggestionBuilder? suggestionBuilder;
+
+  /// Shown while suggestions are loading. Null shows a small spinner.
+  final WidgetBuilder? loadingBuilder;
+
+  /// Shown when a search returns nothing. Null shows "No results found".
+  /// Return `SizedBox.shrink()` to hide the list instead.
+  final WidgetBuilder? noResultsBuilder;
+
   const GooglePlacesSearchField({
     super.key,
     required this.apiKey,
@@ -138,6 +218,10 @@ class GooglePlacesSearchField extends StatefulWidget {
     this.includedPrimaryTypes,
     this.includedRegionCodes,
     this.languageCode,
+    this.suggestionsStyle,
+    this.suggestionBuilder,
+    this.loadingBuilder,
+    this.noResultsBuilder,
   });
 
   @override
@@ -149,6 +233,14 @@ class _GooglePlacesSearchFieldState extends State<GooglePlacesSearchField> {
   final TextEditingController _controller = TextEditingController();
   final FocusNode _focusNode = FocusNode();
   final LayerLink _layerLink = LayerLink();
+  final ScrollController _scrollController = ScrollController();
+
+  /// Upper limit for the suggestions list height.
+  static const double _maxListHeight = 320;
+
+  /// Lower limit, so the list stays usable when the field is near the
+  /// bottom of the screen.
+  static const double _minListHeight = 120;
 
   // Session Token Management
   final Uuid _uuid = const Uuid();
@@ -382,67 +474,125 @@ class _GooglePlacesSearchFieldState extends State<GooglePlacesSearchField> {
   }
 
   OverlayEntry _createOverlayEntry() {
-    RenderBox renderBox = context.findRenderObject() as RenderBox;
-    Size size = renderBox.size;
-
     return OverlayEntry(
       builder: (context) {
         final colors = _FieldColors.of(context);
+        final style = widget.suggestionsStyle ?? const SuggestionsStyle();
+        final theme = Theme.of(context);
+
+        // Nothing typed yet: show no list at all.
+        if (_controller.text.isEmpty && !_isLoading) {
+          return const SizedBox.shrink();
+        }
+
+        // Read the field's size and position on every build, so the list
+        // follows window resizes on web and desktop. MediaQuery makes the
+        // entry rebuild when the window size or keyboard changes.
+        final media = MediaQuery.of(context);
+        final gap = style.gap ?? 5;
+        final renderBox = this.context.findRenderObject() as RenderBox?;
+        final hasSize = renderBox?.hasSize ?? false;
+        final size = hasSize ? renderBox!.size : Size.zero;
+        final fieldBottom = hasSize
+            ? renderBox!.localToGlobal(Offset.zero).dy + size.height
+            : 0.0;
+        final spaceBelow =
+            media.size.height -
+            media.viewInsets.bottom -
+            fieldBottom -
+            gap -
+            16; // bottom margin
+        final maxHeight = spaceBelow.clamp(
+          _minListHeight,
+          style.maxHeight ?? _maxListHeight,
+        );
+
+        final Widget content;
+        if (_isLoading) {
+          content =
+              widget.loadingBuilder?.call(context) ??
+              Padding(
+                padding: const EdgeInsets.all(15.0),
+                child: Center(
+                  child: CircularProgressIndicator(color: colors.text),
+                ),
+              );
+        } else if (_suggestions.isEmpty) {
+          content =
+              widget.noResultsBuilder?.call(context) ??
+              Padding(
+                padding: const EdgeInsets.all(15.0),
+                child: Text(
+                  'No results found',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: colors.secondaryText,
+                  ),
+                ),
+              );
+        } else {
+          final list = ListView.builder(
+            controller: _scrollController,
+            padding: style.padding ?? const EdgeInsets.symmetric(vertical: 6),
+            shrinkWrap: true,
+            itemCount: _suggestions.length,
+            itemBuilder: (context, index) {
+              final prediction = _suggestions[index];
+              return InkWell(
+                hoverColor: style.hoverColor,
+                onTap: () => _handlePlaceSelection(prediction),
+                child:
+                    widget.suggestionBuilder?.call(context, prediction) ??
+                    _DefaultSuggestionRow(
+                      prediction: prediction,
+                      padding:
+                          style.itemPadding ??
+                          const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 10,
+                          ),
+                      titleStyle:
+                          style.titleStyle ??
+                          theme.textTheme.bodyMedium?.copyWith(
+                            color: colors.text,
+                            fontWeight: FontWeight.w500,
+                          ),
+                      subtitleStyle:
+                          style.subtitleStyle ??
+                          theme.textTheme.labelSmall?.copyWith(
+                            color: colors.secondaryText,
+                            fontWeight: FontWeight.w400,
+                          ),
+                    ),
+              );
+            },
+          );
+          // Without a height limit the list grows past the bottom of the
+          // screen and can't scroll.
+          content = ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: maxHeight),
+            child: (style.showScrollbar ?? true)
+                ? Scrollbar(controller: _scrollController, child: list)
+                : list,
+          );
+        }
+
         return Positioned(
           width: size.width,
           child: CompositedTransformFollower(
             link: _layerLink,
             showWhenUnlinked: false,
-            offset: Offset(0.0, size.height + 5),
-            child: Material(
-              color: colors.background,
-              elevation: 4.0,
-              borderRadius: BorderRadius.circular(10),
-              child: _isLoading
-                  ? Padding(
-                      padding: const EdgeInsets.all(15.0),
-                      child: Center(
-                        child: CircularProgressIndicator(color: colors.text),
-                      ),
-                    )
-                  : _suggestions.isEmpty
-                  ? Padding(
-                      padding: const EdgeInsets.all(15.0),
-                      child: Text(
-                        "No results found",
-                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                          color: colors.secondaryText,
-                        ),
-                      ),
-                    )
-                  : ListView.builder(
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      shrinkWrap: true,
-                      itemCount: _suggestions.length,
-                      itemBuilder: (context, index) {
-                        final prediction = _suggestions[index];
-                        return ListTile(
-                          contentPadding: const EdgeInsets.all(0),
-                          title: Text(
-                            prediction.primaryText,
-                            style: Theme.of(context).textTheme.bodyMedium
-                                ?.copyWith(
-                                  color: colors.text,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                          ),
-                          subtitle: Text(
-                            prediction.secondaryText,
-                            style: Theme.of(context).textTheme.labelSmall
-                                ?.copyWith(
-                                  color: colors.secondaryText,
-                                  fontWeight: FontWeight.w400,
-                                ),
-                          ),
-                          onTap: () => _handlePlaceSelection(prediction),
-                        );
-                      },
-                    ),
+            offset: Offset(0.0, size.height + gap),
+            // Taps inside the list count as taps inside the text field, so
+            // on web and desktop the field keeps focus and the list stays
+            // open until the row's onTap runs.
+            child: TextFieldTapRegion(
+              child: Material(
+                color: style.backgroundColor ?? colors.background,
+                elevation: style.elevation ?? 4.0,
+                borderRadius: style.borderRadius ?? BorderRadius.circular(10),
+                clipBehavior: Clip.antiAlias,
+                child: content,
+              ),
             ),
           ),
         );
@@ -454,6 +604,7 @@ class _GooglePlacesSearchFieldState extends State<GooglePlacesSearchField> {
   void dispose() {
     _controller.dispose();
     _focusNode.dispose();
+    _scrollController.dispose();
     _removeOverlay();
     _debounce?.cancel();
     super.dispose();
@@ -495,6 +646,39 @@ class _GooglePlacesSearchFieldState extends State<GooglePlacesSearchField> {
   }
 }
 
+/// The default suggestion row: place name with the address under it.
+class _DefaultSuggestionRow extends StatelessWidget {
+  const _DefaultSuggestionRow({
+    required this.prediction,
+    required this.padding,
+    this.titleStyle,
+    this.subtitleStyle,
+  });
+
+  final PlacePrediction prediction;
+  final EdgeInsetsGeometry padding;
+  final TextStyle? titleStyle;
+  final TextStyle? subtitleStyle;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: padding,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(prediction.primaryText, style: titleStyle),
+          if (prediction.secondaryText.isNotEmpty) ...[
+            const SizedBox(height: 2),
+            Text(prediction.secondaryText, style: subtitleStyle),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 /// Default colors of the field and its suggestions list.
 ///
 /// Light themes keep the original white field with black text. Dark themes
@@ -518,7 +702,9 @@ class _FieldColors {
     if (theme.brightness == Brightness.dark) {
       final cs = theme.colorScheme;
       return _FieldColors(
-        background: cs.surface,
+        // surfaceContainerHigh, not surface: surface is the page color, so
+        // the field and list would disappear into the background.
+        background: cs.surfaceContainerHigh,
         text: cs.onSurface,
         secondaryText: cs.onSurfaceVariant,
         hint: cs.onSurfaceVariant,

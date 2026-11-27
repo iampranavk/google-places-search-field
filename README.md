@@ -1,132 +1,156 @@
-# Google Places Search Field
+# google_places_search_field
 
-A Flutter search field for Google Places Autocomplete. The user types, picks a suggestion, and your app gets its latitude and longitude.
+A ready-to-use Google Places search field for Flutter. Type a place, pick a suggestion, and get its latitude and longitude back in one callback. No map, extra screens or boilerplate needed.
 
-![Screenshot](assets/screenshot-1.png)
+**Works on:** Android · iOS · Web · macOS · Windows
 
 ## Features
 
-- **Session tokens built in.** Keystrokes and the final pick are grouped into one Google billing session.
-- **Pure Dart.** No native SDKs or platform channels. It talks to Google over HTTP.
-- **Simple result.** Returns a `PlaceLatLng` with `latitude` and `longitude`.
-- **Customizable.** Pass your own input decoration, text style and hint text.
-- **Light and dark.** Follows your app's theme brightness out of the box.
-- **Testable.** Pass a mock `http.Client` to test without calling Google.
+- **Autocomplete as you type**: suggestions from Google Places, debounced to keep API calls low
+- **Coordinates on select**: `onLatLngSelected` returns the place's latitude and longitude
+- **Places API (New) and legacy**: choose with `apiVersion`
+- **Filters**: limit results by country, place type and language
+- **Fully customisable list**: colors, corners, padding, height and text styles, or build your own rows
+- **Light and dark themes**: follows your app's `ColorScheme` out of the box
+- **Billing-friendly**: uses session tokens, so a search and its selection are billed as one session
+- **Works with `material_ui`** on Flutter 3.50+
 
-## Which version do I need?
+## Installation
 
-| Your app imports                                               | Use      |
-| -------------------------------------------------------------- | -------- |
-| `package:material_ui/material_ui.dart` (Flutter 3.47 or newer) | `^3.0.0` |
-| `package:flutter/material.dart`                                | `^2.0.0` |
-
-Version 3 moved to the standalone `material_ui` package. If your app has migrated and you stay on 2.x, you will see a "No Material widget found" error. To migrate your app, run `dart fix --apply --code=migrate_design_widgets`.
-
-## Setup
-
-1. Enable **Places API (New)** in the Google Cloud Console.
-2. Create an API key.
-3. Add the package:
-
-```yaml
-dependencies:
-  google_places_search_field: ^3.2.0
+```bash
+flutter pub add google_places_search_field
 ```
 
-Older projects that already have the legacy **Places API** enabled can keep using it. See [Legacy or new API](#legacy-or-new-api).
-
-## Usage
+## Quick start
 
 ```dart
 import 'package:google_places_search_field/google_places_search_field.dart';
 import 'package:google_places_search_field/models/place_latlng.dart';
-import 'package:material_ui/material_ui.dart';
 
 GooglePlacesSearchField(
-  apiKey: 'YOUR_GOOGLE_API_KEY',
-  apiVersion: PlacesApiVersion.v1, // Places API (New)
-  hintText: 'Search for a place',
+  apiKey: 'YOUR_API_KEY',
+  apiVersion: PlacesApiVersion.v1,
+  hintText: 'Search places',
   onLatLngSelected: (PlaceLatLng coords) {
-    print('Selected: ${coords.latitude}, ${coords.longitude}');
-
-    // With google_maps_flutter:
-    // final point = LatLng(coords.latitude, coords.longitude);
+    print('${coords.latitude}, ${coords.longitude}');
   },
-);
-```
-
-## Legacy or new API
-
-Google has two Places web services. Pick the one your Cloud project has enabled with `apiVersion`.
-
-| `apiVersion`                        | Google service      | Suggestions                                                |
-| ----------------------------------- | ------------------- | ---------------------------------------------------------- |
-| `PlacesApiVersion.v1`               | Places API (New)    | Every kind of place, or filter with `includedPrimaryTypes` |
-| `PlacesApiVersion.legacy` (default) | Places API (legacy) | Regions only (cities, districts and similar areas)         |
-
-New Google Cloud projects can only enable Places API (New). If the debug console shows `REQUEST_DENIED ... You're calling a legacy API`, set `apiVersion: PlacesApiVersion.v1`.
-
-The default stays `legacy` so apps that upgrade keep working without changes.
-
-### Options
-
-| Parameter              | What it does                                                                       |
-| ---------------------- | ---------------------------------------------------------------------------------- |
-| `apiKey`               | Your Google API key. Required.                                                     |
-| `onLatLngSelected`     | Called with the picked place's coordinates. Required.                              |
-| `apiVersion`           | Which Places service to call. Defaults to `PlacesApiVersion.legacy`.               |
-| `includedPrimaryTypes` | Limits suggestions to these place types, for example `['locality']`. New API only. |
-| `includedRegionCodes`  | Limits suggestions to these countries, for example `['ae']`.                       |
-| `languageCode`         | Language of the suggestions, for example `'en'`.                                   |
-| `hintText`             | Placeholder text. Defaults to `Search location`.                                   |
-| `inputDecoration`      | Replaces the default field decoration.                                             |
-| `textStyle`            | Style of the typed text.                                                           |
-| `httpClient`           | Custom or mock HTTP client.                                                        |
-| `requestHeaders`       | Extra headers sent with every request. See below.                                  |
-
-## API keys
-
-The key is sent from the app, so restrict it in the Google Cloud Console.
-
-- **Simplest:** restrict the key to the Places API you use, and set a daily quota.
-- **Keys restricted to an Android or iOS app:** Google rejects these over plain HTTP unless the request identifies the app. Pass the identity headers with `requestHeaders`:
-
-```dart
-GooglePlacesSearchField(
-  apiKey: 'YOUR_APP_RESTRICTED_KEY',
-  requestHeaders: {
-    // Android
-    'X-Android-Package': 'com.example.app',
-    'X-Android-Cert': 'YOUR_SHA1_FINGERPRINT',
-    // iOS
-    // 'X-Ios-Bundle-Identifier': 'com.example.app',
-  },
-  onLatLngSelected: (coords) {},
 )
 ```
 
-If search shows "No results found" for everything, check the debug console. A rejected key is logged as `REQUEST_DENIED`.
+## Preview
 
-## Displaying results on a map
+![google_places_search_field preview](assets/showcase.png)
 
-Google's terms restrict showing Places results on a non-Google map. Check the [Google Maps Platform terms](https://cloud.google.com/maps-platform/terms) before pairing this widget with another map provider.
+## Google API key setup
 
-## Testing
+1. In the [Google Cloud Console](https://console.cloud.google.com/), enable **Places API (New)**.
+   New projects can't enable the legacy Places API. If your project already has it, you can keep using `PlacesApiVersion.legacy`.
+2. Create an API key and restrict it to the Places API.
+3. Add an application restriction that matches your platform:
+   - **Web:** HTTP referrers (your domains, plus `localhost` while testing)
+   - **Android / iOS:** app restrictions, and pass the matching headers (see below)
+4. Never commit your key. Load it from a config file that's in `.gitignore`, or from `--dart-define`.
+
+### Keys restricted to an Android or iOS app
+
+Google only accepts an app-restricted key over HTTP when the request identifies the app. Pass the headers with `requestHeaders`:
 
 ```dart
-import 'package:http/testing.dart';
-
-final mockClient = MockClient((request) async {
-  // Return your fake Google JSON responses here
-});
-
 GooglePlacesSearchField(
-  apiKey: 'TEST_KEY',
-  httpClient: mockClient,
+  apiKey: 'YOUR_API_KEY',
+  apiVersion: PlacesApiVersion.v1,
   onLatLngSelected: (coords) {},
+  requestHeaders: Platform.isAndroid
+      ? {
+          'X-Android-Package': 'com.example.app',
+          'X-Android-Cert': 'YOUR_SHA1_WITHOUT_COLONS',
+        }
+      : {'X-Ios-Bundle-Identifier': 'com.example.app'},
 )
 ```
+
+## Filtering results
+
+```dart
+GooglePlacesSearchField(
+  apiKey: 'YOUR_API_KEY',
+  apiVersion: PlacesApiVersion.v1,
+  onLatLngSelected: (coords) {},
+  includedRegionCodes: ['ae', 'om'],    // only these countries
+  includedPrimaryTypes: ['locality'],   // only cities (v1 only)
+  languageCode: 'en',                   // language of the suggestions
+)
+```
+
+## Customising the suggestions list
+
+Tweak the look with `SuggestionsStyle`. Every value is optional:
+
+```dart
+GooglePlacesSearchField(
+  apiKey: 'YOUR_API_KEY',
+  apiVersion: PlacesApiVersion.v1,
+  onLatLngSelected: (coords) {},
+  suggestionsStyle: SuggestionsStyle(
+    backgroundColor: Colors.white,
+    elevation: 8,
+    borderRadius: BorderRadius.circular(20),
+    padding: const EdgeInsets.symmetric(vertical: 8),
+    itemPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+    maxHeight: 280,
+    gap: 8,
+    hoverColor: Colors.grey.shade100,
+  ),
+)
+```
+
+### Build your own rows
+
+`suggestionBuilder` lets you draw each row. Taps are still handled for you, so `onLatLngSelected` keeps working:
+
+```dart
+GooglePlacesSearchField(
+  apiKey: 'YOUR_API_KEY',
+  apiVersion: PlacesApiVersion.v1,
+  onLatLngSelected: (coords) {},
+  suggestionBuilder: (context, prediction) => ListTile(
+    leading: const Icon(Icons.place_outlined),
+    title: Text(prediction.primaryText),
+    subtitle: Text(prediction.secondaryText),
+  ),
+  loadingBuilder: (context) => const LinearProgressIndicator(),
+  noResultsBuilder: (context) => const SizedBox.shrink(), // hide when empty
+)
+```
+
+## Parameters
+
+| Parameter              | Type                    | Default             | Description                                         |
+| ---------------------- | ----------------------- | ------------------- | --------------------------------------------------- |
+| `apiKey`               | `String`                | required            | Your Google Places API key                          |
+| `onLatLngSelected`     | `Function(PlaceLatLng)` | required            | Called with the coordinates of the selected place   |
+| `apiVersion`           | `PlacesApiVersion`      | `legacy`            | `v1` for Places API (New), `legacy` for the old API |
+| `hintText`             | `String`                | `'Search location'` | Placeholder text in the field                       |
+| `inputDecoration`      | `InputDecoration?`      | `null`              | Replaces the field's default decoration             |
+| `textStyle`            | `TextStyle?`            | `null`              | Style of the typed text                             |
+| `includedRegionCodes`  | `List<String>?`         | `null`              | Limit results to these countries, e.g. `['ae']`     |
+| `includedPrimaryTypes` | `List<String>?`         | `null`              | Limit results to these place types (v1 only)        |
+| `languageCode`         | `String?`               | `null`              | Language of the suggestions, e.g. `'ar'`            |
+| `requestHeaders`       | `Map<String, String>?`  | `null`              | Extra headers, e.g. for app-restricted keys         |
+| `suggestionsStyle`     | `SuggestionsStyle?`     | `null`              | Look of the suggestions list                        |
+| `suggestionBuilder`    | `SuggestionBuilder?`    | `null`              | Draw each suggestion row yourself                   |
+| `loadingBuilder`       | `WidgetBuilder?`        | `null`              | Shown while suggestions load                        |
+| `noResultsBuilder`     | `WidgetBuilder?`        | `null`              | Shown when a search returns nothing                 |
+| `httpClient`           | `http.Client?`          | `null`              | Custom HTTP client, mainly for tests                |
+
+## Example
+
+A complete example with light and dark mode, a custom style and custom rows is in the [`example`](https://github.com/iampranavk/google-places-search-field/tree/main/example) folder.
 
 ## Contributing
 
-Issues and pull requests are welcome on the [GitHub repository](https://github.com/iampranavk/google-places-search-field).
+Bug reports and pull requests are welcome. Please read [CONTRIBUTING.md](https://github.com/iampranavk/google-places-search-field/blob/main/CONTRIBUTING.md) first, and never include your API key in issues.
+
+## License
+
+BSD-3-Clause. See [LICENSE](https://github.com/iampranavk/google-places-search-field/blob/main/LICENSE).
